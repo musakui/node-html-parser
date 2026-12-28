@@ -1,8 +1,5 @@
 const { parse, HTMLElement, TextNode, CommentNode } = require('@test/test-target');
-const hp2 = require('htmlparser2')
-const mochaEach = require('mocha-each');
 
-// Use https://astexplorer.net/ to compare
 const html = `
 Leading text
 
@@ -25,34 +22,41 @@ Leading text
 Closing text
 `;
 
-function prepare() {
-  const nodeMeta = [];
-  const abbreviate = (s, maxLen = 8) =>
-    (s.length > maxLen ? s.slice(0, maxLen) + '...' : s).replace(/(\r?\n)/g, '\\n');
+// Every node of `html` in document order: its type, its tag name and the source text its range covers.
+// These ranges used to be compared with the ones from htmlparser2 (https://astexplorer.net/ shows them).
+const expectedNodes = [
+  [ TextNode, undefined, '\nLeading text\n\n\n' ],
+  [ HTMLElement, 'DIV', '<div>\n  <p>Text Content</p>\n  Goes Here\n</div>' ],
+  [ TextNode, undefined, '\n  ' ],
+  [ HTMLElement, 'P', '<p>Text Content</p>' ],
+  [ TextNode, undefined, 'Text Content' ],
+  [ TextNode, undefined, '\n  Goes Here\n' ],
+  [ TextNode, undefined, '\n' ],
+  [ HTMLElement, 'INPUT', '<input name="hello">' ],
+  [ TextNode, undefined, '\n' ],
+  [ CommentNode, undefined, '<!-- comment -->' ],
+  [ TextNode, undefined, '\n' ],
+  [ HTMLElement, 'STYLE', '<style>\n  .abc {\n    display: none\n  }\n</style>' ],
+  [ TextNode, undefined, '\n  .abc {\n    display: none\n  }\n' ],
+  [ TextNode, undefined, '\n' ],
+  [ HTMLElement, 'PRE', '<pre>\n  block Text\n</pre>' ],
+  [ TextNode, undefined, '\n  block Text\n' ],
+  [ TextNode, undefined, '\n' ],
+  [ HTMLElement, 'SPAN', '<span>The space between us</span>' ],
+  [ TextNode, undefined, 'The space between us' ],
+  [ TextNode, undefined, '      ' ],
+  [ HTMLElement, 'SPAN', '<span>is vast</span>' ],
+  [ TextNode, undefined, 'is vast' ],
+  [ TextNode, undefined, '\nClosing text\n' ],
+];
 
-  // Parse AST
-  const hp2ast = hp2.parseDocument(html, { withEndIndices: true, withStartIndices: true });
-  const ast = parse(html, { comment: true });
-
-  // Prepare flatNodes
-  ast.childNodes.forEach((n, idx, arr) => walk(arr, idx, hp2ast.childNodes));
-
-  return { nodeMeta, ast, hp2ast };
-
-  function walk(nodeArr, idx, mirrorArr) {
-    const node = nodeArr[idx];
-    const mirrorNode = mirrorArr[idx];
-
-    const label = mirrorNode.type !== 'tag' ? `<${mirrorNode.type}: '${abbreviate(node.text)}'>` : node.tagName;
-    nodeMeta.push([ label, node, mirrorNode ]);
-
-    node.childNodes.forEach((n, idx, arr) => walk(arr, idx, mirrorNode.childNodes));
-  }
+function flatten(nodes) {
+  return nodes.flatMap((node) => [ node, ...flatten(node.childNodes) ]);
 }
 
 // See: https://github.com/taoqf/node-html-parser/issues/137
 describe(`Elements ranges`, function () {
-  const { nodeMeta, ast } = prepare();
+  const ast = parse(html, { comment: true });
 
   before(() => {
     // Pre-check to make sure configured html is not altered
@@ -60,16 +64,22 @@ describe(`Elements ranges`, function () {
   });
 
   describe(`parsed elements created with proper ranges`, () => {
-    mochaEach(nodeMeta).it(`%s`, (label, node, hp2Node) => {
-      /* Ensure we have the right node mapping */
-      const expectedProto = hp2Node.type === 'comment' ? CommentNode :
-                            hp2Node.type === 'text' ? TextNode :
-                            HTMLElement;
-      Object.getPrototypeOf(node).constructor.should.eql(expectedProto);
-      if (expectedProto === HTMLElement) node.tagName.toLocaleLowerCase().should.eql(hp2Node.name.toLocaleLowerCase());
+    const nodes = flatten(ast.childNodes);
 
-      // Check range
-      node.range.should.eql([ hp2Node.startIndex, hp2Node.endIndex + 1 ]);
+    it(`has the expected nodes`, () => {
+      nodes.length.should.eql(expectedNodes.length);
+    });
+
+    expectedNodes.forEach(([ expectedProto, tagName, source ], idx) => {
+      it(`${tagName || `<${expectedProto.name}: '${source.slice(0, 8).replace(/\r?\n/g, '\\n')}'>`}`, () => {
+        const node = nodes[idx];
+        /* Ensure we have the right node mapping */
+        Object.getPrototypeOf(node).constructor.should.eql(expectedProto);
+        if (tagName) node.tagName.should.eql(tagName);
+
+        // Check range
+        html.slice(...node.range).should.eql(source);
+      });
     });
   });
 

@@ -1,2 +1,5 @@
-require: blanket,should,spec
+require:
+  - should
+  - ./test/register.cjs
+spec: test/tests
 recursive: true

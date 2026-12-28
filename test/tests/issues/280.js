@@ -1,6 +1,4 @@
 const { parse } = require('@test/test-target');
-const { parse: parse6113 } = require('@test/test-6113');
-const { parse: parse531 } = require('@test/test-531');
 const fs = require('fs');
 
 describe.skip('issue 280 Regression: Versions >= v5.3.2 are unable to parse specific link', function () {
@@ -18,6 +16,7 @@ describe.skip('issue 280 Regression: Versions >= v5.3.2 are unable to parse spec
 		const html = fs.readFileSync(__dirname + '/../../assets/html/HTML Standard.html', 'utf-8');
 		console.log('Fetched HTML. Attempting to parse...');
 		console.time('parseHTMLSpec531');
+		const { parse: parse531 } = require('@test/test-531');
 		const parsedHTML = parse531(html);
 		console.timeEnd('parseHTMLSpec531');
 		console.log('Title:', parsedHTML.querySelector('title').text);
@@ -28,6 +27,7 @@ describe.skip('issue 280 Regression: Versions >= v5.3.2 are unable to parse spec
 		const html = fs.readFileSync(__dirname + '/../../assets/html/HTML Standard.html', 'utf-8');
 		console.log('Fetched HTML. Attempting to parse...');
 		console.time('parseHTMLSpec6113');
+		const { parse: parse6113 } = require('@test/test-6113');
 		const parsedHTML = parse6113(html);
 		console.timeEnd('parseHTMLSpec6113');
 		console.log('Title:', parsedHTML.querySelector('title').text);
