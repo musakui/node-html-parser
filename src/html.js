@@ -1,47 +1,32 @@
 import { _compileUnsafe, compile, is, prepareContext, selectAll } from 'css-select';
 import { decodeHTML, decodeHTMLAttribute, encode } from 'entities';
-import arr_back from '../back';
-import Matcher from '../matcher';
-import VoidTag from '../void-tag';
-import CommentNode from './comment';
-import Node from './node';
-import TextNode from './text';
-import NodeType from './type';
 
-type IRawTagName =
-	| 'LI'
-	| 'P'
-	| 'B'
-	| 'TD'
-	| 'TH'
-	| 'H1'
-	| 'H2'
-	| 'H3'
-	| 'H4'
-	| 'H5'
-	| 'H6'
-	| 'li'
-	| 'p'
-	| 'b'
-	| 'td'
-	| 'th'
-	| 'h1'
-	| 'h2'
-	| 'h3'
-	| 'h4'
-	| 'h5'
-	| 'h6';
+import * as Matcher from './matcher.js';
+import { VoidTag } from './void-tag.js';
+import { CommentNode, isRawTextTag, Node, NodeType, TextNode } from './node.js';
 
-function decode(val: string) {
+/**
+ * @import { Options } from './types'
+ * @typedef {{ id?: string, class?: string }} KeyAttributes
+ * @typedef {Record<string, string>} Attributes
+ * @typedef {Record<string, string | null>} RawAttributes
+ * @typedef {'beforebegin' | 'afterbegin' | 'beforeend' | 'afterend'} InsertPosition
+ * @typedef {Node | string} NodeInsertable
+ */
+
+/** @param {string} val */
+function decode(val) {
 	return decodeHTML(val);
 }
 
 // script and style hold raw text, which the DOM never entity-decodes
-function isRawTextElement(el: HTMLElement) {
-	return /^(script|style)$/i.test(el.rawTagName);
+/** @param {HTMLElement} el */
+function isRawTextElement(el) {
+	return isRawTextTag(el.rawTagName);
 }
 
-function textOf(el: HTMLElement): string {
+/** @param {HTMLElement} el */
+function textOf(el) {
 	if (isRawTextElement(el)) {
 		return el.rawText;
 	}
@@ -65,10 +50,6 @@ function textOf(el: HTMLElement): string {
 	return text + decode(raw);
 }
 
-// Attribute objects are plain objects, so a name like `toString` or `constructor` is an
-// inherited member. Read only own keys (issue #340).
-const hasOwn = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
-
 /**
  * css-select 7 changed how some pseudo-classes match. These overrides keep the
  * css-select 5 behavior, so the upgrade does not change query results:
@@ -76,36 +57,25 @@ const hasOwn = (obj: object, key: string) => Object.prototype.hasOwnProperty.cal
  * - :enabled - css-select 7 only matches form elements.
  */
 const pseudos = {
-	empty(elem: HTMLElement) {
+	/** @param {HTMLElement} elem */
+	empty(elem) {
 		return !Matcher.getChildren(elem).some((child) => Matcher.isTag(child) || Matcher.getText(child) !== '');
 	},
 	enabled: ':not(:disabled)',
 };
 
+/** @satisfies {import('css-select').Options<Node, HTMLElement>} */
 const selectOptions = { xmlMode: true, adapter: Matcher, pseudos };
 
-// Attribute values follow the HTML attribute rules: a legacy entity without its `;`
-// (`&copy`, `&not`) is kept as-is when an alphanumeric character or `=` follows it,
-// e.g. in `href="?a=1&copy=2"`.
-function decodeAttribute(val: string) {
+/**
+ * Attribute values follow the HTML attribute rules: a legacy entity without its `;`
+ * (`&copy`, `&not`) is kept as-is when an alphanumeric character or `=` follows it,
+ * e.g. in `href="?a=1&copy=2"`.
+ * @param {string} val
+ */
+function decodeAttribute(val) {
 	return decodeHTMLAttribute(val);
 }
-
-export interface KeyAttributes {
-	id?: string;
-	class?: string;
-}
-
-export interface Attributes {
-	[key: string]: string;
-}
-
-export interface RawAttributes {
-	[key: string]: string;
-}
-
-export type InsertPosition = 'beforebegin' | 'afterbegin' | 'beforeend' | 'afterend';
-export type NodeInsertable = Node | string;
 
 // https://developer.mozilla.org/en-US/docs/Web/HTML/Block-level_elements
 const Htags = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup'];
@@ -113,26 +83,17 @@ const Dtags = ['details', 'dialog', 'dd', 'div', 'dt'];
 const Ftags = ['fieldset', 'figcaption', 'figure', 'footer', 'form'];
 const tableTags = ['table', 'td', 'tr'];
 const htmlTags = ['address', 'article', 'aside', 'blockquote', 'br', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'ul'];
-const kBlockElements = new Set<string>();
-
-function addToKBlockElement(...args: string[][]) {
-	const addToSet = (array: string[]) => {
-		for (let index = 0; index < array.length; index++) {
-			const element = array[index];
-			kBlockElements.add(element);
-			kBlockElements.add(element.toUpperCase());
-		}
-	};
-
-	for (const arg of args) addToSet(arg);
-}
-
-addToKBlockElement(Htags, Dtags, Ftags, tableTags, htmlTags);
+const kBlockElements = new Set([...Htags, ...Dtags, ...Ftags, ...tableTags, ...htmlTags].flatMap((tag) => [tag, tag.toUpperCase()]));
 
 class DOMTokenList {
-	private _set: Set<string>;
-	private _afterUpdate: (t: DOMTokenList) => void;
-	private _validate(c: string) {
+	/** @type {Set<string>} */
+	_set;
+
+	/** @type {(t: DOMTokenList) => void} */
+	_afterUpdate;
+
+	/** @param {string} c */
+	_validate(c) {
 		if (c === '') {
 			throw new Error('DOMException in DOMTokenList.add: The token provided must not be empty.');
 		}
@@ -142,11 +103,18 @@ class DOMTokenList {
 			);
 		}
 	}
-	public constructor(valuesInit: string[] = [], afterUpdate: (t: DOMTokenList) => void = () => null) {
+
+	/**
+	 * @param {string[]} [valuesInit]
+	 * @param {(t: DOMTokenList) => void} [afterUpdate]
+	 */
+	constructor(valuesInit = [], afterUpdate = () => null) {
 		this._set = new Set(valuesInit);
 		this._afterUpdate = afterUpdate;
 	}
-	public add(...tokens: string[]) {
+
+	/** @param {...string} tokens */
+	add(...tokens) {
 		// Validate every token first so an invalid one leaves the list unchanged
 		tokens.forEach((c) => this._validate(c));
 		tokens.forEach((c) => this._set.add(c));
@@ -154,8 +122,10 @@ class DOMTokenList {
 	}
 	/**
 	 * Replace c1 with c2, keeping its position. Adds c2 if c1 is not in the list.
+	 * @param {string} c1
+	 * @param {string} c2
 	 */
-	public replace(c1: string, c2: string) {
+	replace(c1, c2) {
 		this._validate(c2);
 		if (this._set.has(c1) && c1 !== c2) {
 			// Rebuild the same Set in order; a Set keeps the first occurrence if c2 is already present
@@ -167,7 +137,8 @@ class DOMTokenList {
 		}
 		this._afterUpdate(this);
 	}
-	public remove(...tokens: string[]) {
+	/** @param {...string} tokens */
+	remove(...tokens) {
 		let removed = false;
 		for (const c of tokens) {
 			if (this._set.delete(c)) removed = true;
@@ -177,44 +148,59 @@ class DOMTokenList {
 	/**
 	 * Toggle c, or only add it (force true) or only remove it (force false).
 	 * Returns true if c is present afterwards.
+	 * @param {string} c
+	 * @param {boolean} [force]
 	 */
-	public toggle(c: string, force?: boolean): boolean {
+	toggle(c, force) {
 		this._validate(c);
 		const has = this._set.has(c);
 		const add = force === undefined ? !has : force;
 		if (add !== has) {
-			if (add) this._set.add(c);
-			else this._set.delete(c);
+			if (add) {
+				this._set.add(c);
+			} else {
+				this._set.delete(c);
+			}
 			this._afterUpdate(this);
 		}
 		return add;
 	}
-	public contains(c: string): boolean {
+
+	/** @param {string} c */
+	contains(c) {
 		return this._set.has(c);
 	}
-	public get length(): number {
+
+	get length() {
 		return this._set.size;
 	}
-	public values() {
+
+	values() {
 		return this._set.values();
 	}
-	public get value(): string[] {
+
+	get value() {
 		return Array.from(this._set.values());
 	}
-	public toString() {
+
+	toString() {
 		return Array.from(this._set.values()).join(' ');
 	}
 	/**
 	 * Replace the tokens without notifying the element
 	 * @internal
+	 * @param {string[]} values
 	 */
-	public _reset(values: string[]) {
+	_reset(values) {
 		this._set = new Set(values);
 	}
 }
 
-// Class names are separated by ASCII whitespace only (DOM Standard, ordered set parser)
-function splitClassNames(value: string) {
+/**
+ * Class names are separated by ASCII whitespace only (DOM Standard, ordered set parser)
+ * @param {string} value
+ */
+function splitClassNames(value) {
 	return value.split(/[\t\n\f\r ]+/).filter(Boolean);
 }
 
@@ -227,31 +213,47 @@ function splitClassNames(value: string) {
  * @class HTMLElement
  * @extends {Node}
  */
-export default class HTMLElement extends Node {
-	private _attrs: Attributes;
-	private _rawAttrs: RawAttributes;
+export class HTMLElement extends Node {
+	/** @type {Attributes | undefined} */
+	_attrs;
+
+	/** @type {RawAttributes | undefined} */
+	_rawAttrs;
+
 	/**
 	 * Whitespace between the tag name and rawAttrs in the source
 	 * @internal
 	 */
-	public _rawAttrsSeparator = ' ';
-	private _parseOptions: Partial<Options>;
-	private _id: string;
-	public rawTagName: string; // there is not friend funciton in es
-	public classList: DOMTokenList;
+	_rawAttrsSeparator = ' ';
+
+	/** @type {Partial<Options>} */
+	_parseOptions;
+
+	/** @type {string} */
+	_id;
+
+	/** @type {string} */
+	rawTagName;
+
+	rawAttrs = '';
+
+	/** @type {DOMTokenList} */
+	classList;
+
+	/** @type {VoidTag} */
+	voidTag;
 
 	/**
 	 * Node Type declaration.
+	 * @type {import('./types').NodeType}
 	 */
-	public nodeType = NodeType.ELEMENT_NODE;
+	nodeType = NodeType.ELEMENT_NODE;
 
 	/**
 	 * Quote attribute values
-	 * @param attr attribute value
-	 * @returns {string} quoted value
+	 * @param {string | null | undefined} attr attribute value
 	 */
-
-	private quoteAttribute(attr: string) {
+	quoteAttribute(attr) {
 		if (attr == null) {
 			return 'null';
 		}
@@ -265,25 +267,20 @@ export default class HTMLElement extends Node {
 
 	/**
 	 * Creates an instance of HTMLElement.
-	 * @param keyAttrs	id and class attribute
-	 * @param [rawAttrs]	attributes in string
-	 *
-	 * @memberof HTMLElement
+	 * @param {string | null} tagName the root of a parsed document has no tag name
+	 * @param {{ id?: string; class?: string }} keyAttrs	id and class attribute
+	 * @param {string} [rawAttrs]	attributes in string
+	 * @param {HTMLElement | null} [parentNode]
+	 * @param {[number, number]} [range]
+	 * @param {VoidTag} [voidTag]
+	 * @param {Partial<Options>} [_parseOptions]
 	 */
-	public constructor(
-		tagName: string,
-		keyAttrs: KeyAttributes,
-		public rawAttrs = '',
-		parentNode = null as HTMLElement | null,
-		range?: [number, number],
-		private voidTag = new VoidTag(),
-		_parseOptions = {} as Partial<Options>
-	) {
+	constructor(tagName, keyAttrs, rawAttrs = '', parentNode = null, range, voidTag = new VoidTag(), _parseOptions = {}) {
 		super(parentNode, range);
-		this.rawTagName = tagName;
+		this.rawTagName = /** @type {string} */ (tagName);
 		this.rawAttrs = rawAttrs || '';
 		this._id = keyAttrs.id || '';
-		this.childNodes = [];
+		this.voidTag = voidTag;
 		this._parseOptions = _parseOptions;
 		this.classList = new DOMTokenList(
 			keyAttrs.class ? splitClassNames(keyAttrs.class) : [],
@@ -308,9 +305,9 @@ export default class HTMLElement extends Node {
 
 	/**
 	 * Remove Child element from childNodes array
-	 * @param {HTMLElement} node     node to remove
+	 * @param {Node} node node to remove
 	 */
-	public removeChild(node: Node) {
+	removeChild(node) {
 		const children = this.childNodes;
 		this.childNodes = children.filter((child) => child !== node);
 		if (this.childNodes.length !== children.length && node.parentNode === this) {
@@ -318,12 +315,13 @@ export default class HTMLElement extends Node {
 		}
 		return this;
 	}
+
 	/**
 	 * Exchanges given child with new child
-	 * @param {HTMLElement} oldNode     node to exchange
-	 * @param {HTMLElement} newNode     new node
+	 * @param {Node} oldNode node to exchange
+	 * @param {Node} newNode new node
 	 */
-	public exchangeChild(oldNode: Node, newNode: Node) {
+	exchangeChild(oldNode, newNode) {
 		if (oldNode === newNode || !this.childNodes.includes(oldNode)) {
 			return this;
 		}
@@ -339,32 +337,31 @@ export default class HTMLElement extends Node {
 		newNode.parentNode = this;
 		return this;
 	}
-	public get tagName() {
+	get tagName() {
 		return this.rawTagName ? this.rawTagName.toUpperCase() : this.rawTagName;
 	}
-	public set tagName(newname: string) {
+	set tagName(newname) {
 		this.rawTagName = newname.toLowerCase();
 	}
-	public get localName() {
+	get localName() {
 		return this.rawTagName.toLowerCase();
 	}
 
-	public get isVoidElement() {
+	get isVoidElement() {
 		return this.voidTag.isVoidElement(this.localName);
 	}
 
-	public get id() {
+	get id() {
 		return this._id;
 	}
-	public set id(newid: string) {
+	set id(newid) {
 		this.setAttribute('id', newid);
 	}
 
 	/**
 	 * Get escpaed (as-it) text value of current node and its children.
-	 * @return {string} text content
 	 */
-	public get rawText() {
+	get rawText() {
 		// https://github.com/taoqf/node-html-parser/issues/249
 		if (/^br$/i.test(this.rawTagName)) {
 			return '\n';
@@ -373,10 +370,10 @@ export default class HTMLElement extends Node {
 			return (pre += cur.rawText);
 		}, '');
 	}
-	public get textContent() {
+	get textContent() {
 		return textOf(this);
 	}
-	public set textContent(val: string) {
+	set textContent(val) {
 		resetParent(this.childNodes, null);
 		// As in the DOM, null and an empty string leave no text node
 		const text = String(val ?? '');
@@ -384,24 +381,21 @@ export default class HTMLElement extends Node {
 	}
 	/**
 	 * Get unescaped text value of current node and its children.
-	 * @return {string} text content
 	 */
-	public get text() {
+	get text() {
 		return textOf(this);
 	}
 	/**
 	 * Get structured Text (with '\n' etc.)
-	 * @return {string} structured text
 	 */
-	public get structuredText() {
-		interface ICurrentBlock extends Array<string> {
-			prependWhitespace?: boolean;
-		}
-		let currentBlock = [] as ICurrentBlock;
+	get structuredText() {
+		/** @type {string[] & { prependWhitespace?: boolean }} */
+		let currentBlock = [];
 		const blocks = [currentBlock];
-		function dfs(node: Node) {
+		/** @param {Node} node */
+		function dfs(node) {
 			if (node.nodeType === NodeType.ELEMENT_NODE) {
-				if (kBlockElements.has((node as HTMLElement).rawTagName)) {
+				if (kBlockElements.has(node.rawTagName)) {
 					if (currentBlock.length > 0) {
 						blocks.push((currentBlock = []));
 					}
@@ -413,14 +407,15 @@ export default class HTMLElement extends Node {
 					node.childNodes.forEach(dfs);
 				}
 			} else if (node.nodeType === NodeType.TEXT_NODE) {
-				if ((node as TextNode).isWhitespace) {
+				const textNode = /** @type {TextNode} */ (node);
+				if (textNode.isWhitespace) {
 					// Whitespace node, postponed output (only meaningful between
 					// two pieces of text on the same line, never at the start of a block)
 					if (currentBlock.length > 0) {
 						currentBlock.prependWhitespace = true;
 					}
 				} else {
-					let text = (<TextNode>node).trimmedText;
+					let text = textNode.trimmedText;
 					if (currentBlock.prependWhitespace) {
 						text = ` ${text}`;
 						currentBlock.prependWhitespace = false;
@@ -432,24 +427,32 @@ export default class HTMLElement extends Node {
 		dfs(this);
 		return blocks
 			.map((block) => {
-				return block.join('').replace(/\s{2,}/g, ' ').trim(); // Normalize each line's whitespace and trim it
+				return block
+					.join('')
+					.replace(/\s{2,}/g, ' ')
+					.trim(); // Normalize each line's whitespace and trim it
 			})
 			.join('\n')
 			.replace(/\s+$/, ''); // trimRight;
 	}
 
-	public toString(): string {
+	toString() {
 		return this.serialize([this]);
 	}
 
-	public get innerHTML(): string {
+	get innerHTML() {
 		return this.serialize(this.childNodes);
 	}
 
-	// Iterative, so that deeply nested trees do not overflow the call stack
-	private serialize(nodes: Node[]): string {
-		const out: string[] = [];
-		const stack: (Node | string)[] = [...nodes].reverse();
+	/**
+	 * Iterative, so that deeply nested trees do not overflow the call stack
+	 * @param {Node[]} nodes
+	 */
+	serialize(nodes) {
+		/** @type {string[]} */
+		const out = [];
+		/** @type {NodeInsertable[]} */
+		const stack = nodes.toReversed();
 		while (stack.length > 0) {
 			const item = stack.pop();
 			if (typeof item === 'string') {
@@ -459,7 +462,7 @@ export default class HTMLElement extends Node {
 				if (tag) {
 					const rawAttrs = item.rawAttrs;
 					const attrs = rawAttrs ? `${item._rawAttrsSeparator}${rawAttrs}` : '';
-					if (item.voidTag.isVoidElement(tag.toLowerCase())) {
+					if (item.voidTag.isVoidElement(tag)) {
 						out.push(item.voidTag.formatNode(tag, attrs, ''));
 						continue;
 					}
@@ -469,14 +472,14 @@ export default class HTMLElement extends Node {
 				for (let i = item.childNodes.length - 1; i >= 0; i--) {
 					stack.push(item.childNodes[i]);
 				}
-			} else {
+			} else if (item) {
 				out.push(item.toString());
 			}
 		}
 		return out.join('');
 	}
 
-	public set innerHTML(content: string) {
+	set innerHTML(content) {
 		const r = parseContent(this, content, this._parseOptions);
 		const nodes = r.childNodes.length ? r.childNodes : [new TextNode(content, this)];
 		resetParent(nodes, this);
@@ -484,7 +487,11 @@ export default class HTMLElement extends Node {
 		this.childNodes = nodes;
 	}
 
-	public set_content(content: string | Node | Node[], options = {} as Partial<Options>) {
+	/**
+	 * @param {string | Node | Node[]} content
+	 * @param {Partial<Options>} [options]
+	 */
+	set_content(content, options = {}) {
 		if (content instanceof Node) {
 			content = [content];
 			detach(content);
@@ -501,7 +508,8 @@ export default class HTMLElement extends Node {
 		return this;
 	}
 
-	public replaceWith(...nodes: (string | Node)[]) {
+	/** @param {...(string | Node)} nodes */
+	replaceWith(...nodes) {
 		const parent = this.parentNode;
 		if (!parent) return this;
 		const content = nodes
@@ -516,33 +524,30 @@ export default class HTMLElement extends Node {
 			})
 			.flat();
 		// Detach first: the new nodes may already be somewhere in the tree.
-		detach(nodes.filter((node): node is Node => node instanceof Node && node !== this));
-		const idx = parent.childNodes.findIndex((child) => {
-			return child === this;
-		});
+		detach(nodes.filter(/** @returns {node is Node} */ (node) => node instanceof Node && node !== this));
+		const idx = parent.childNodes.indexOf(this);
 		resetParent([this], null);
 		parent.childNodes = [...parent.childNodes.slice(0, idx), ...resetParent(content, parent), ...parent.childNodes.slice(idx + 1)];
 		return this;
 	}
 
-	public get outerHTML() {
+	get outerHTML() {
 		return this.toString();
 	}
 
 	/**
 	 * Trim element from right (in block) after seeing pattern in a TextNode.
 	 * @param  {RegExp} pattern pattern to find
-	 * @return {HTMLElement}    reference to current node
 	 */
-	public trimRight(pattern: RegExp) {
+	trimRight(pattern) {
 		for (let i = 0; i < this.childNodes.length; i++) {
 			const childNode = this.childNodes[i];
-			if (childNode.nodeType === NodeType.ELEMENT_NODE) {
-				(childNode as HTMLElement).trimRight(pattern);
+			if (childNode instanceof HTMLElement) {
+				childNode.trimRight(pattern);
 			} else {
-				const index = childNode.rawText.search(pattern);
+				const index = childNode.rawText?.search(pattern) ?? -1;
 				if (index > -1) {
-					childNode.rawText = childNode.rawText.substr(0, index);
+					childNode.rawText = childNode.rawText?.slice(0, index);
 					// trim all following nodes.
 					this.childNodes.length = i + 1;
 				}
@@ -552,24 +557,26 @@ export default class HTMLElement extends Node {
 	}
 	/**
 	 * Get DOM structure
-	 * @return {string} structure
 	 */
-	public get structure() {
-		const res = [] as string[];
+	get structure() {
+		/** @type {string[]} */
+		const res = [];
 		let indention = 0;
-		function write(str: string) {
+		/** @param {string} str */
+		function write(str) {
 			res.push('  '.repeat(indention) + str);
 		}
-		function dfs(node: HTMLElement) {
+		/** @param {HTMLElement} node */
+		function dfs(node) {
 			const idStr = node._id ? `#${node._id}` : '';
-			const classStr = node.classList.length ? `.${node.classList.value.join('.')}` : ''; // eslint-disable-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/restrict-template-expressions, @typescript-eslint/no-unsafe-call
+			const classStr = node.classList.length ? `.${node.classList.value.join('.')}` : '';
 			write(`${node.rawTagName}${idStr}${classStr}`);
 			indention++;
 			node.childNodes.forEach((childNode) => {
-				if (childNode.nodeType === NodeType.ELEMENT_NODE) {
-					dfs(childNode as HTMLElement);
-				} else if (childNode.nodeType === NodeType.TEXT_NODE) {
-					if (!(childNode as TextNode).isWhitespace) {
+				if (childNode instanceof HTMLElement) {
+					dfs(childNode);
+				} else if (childNode instanceof TextNode) {
+					if (!childNode.isWhitespace) {
 						write('#text');
 					}
 				}
@@ -582,100 +589,98 @@ export default class HTMLElement extends Node {
 
 	/**
 	 * Remove whitespaces in this sub tree.
-	 * @return {HTMLElement} pointer to this
 	 */
-	public removeWhitespace() {
+	removeWhitespace() {
 		let o = 0;
 		this.childNodes.forEach((node) => {
-			if (node.nodeType === NodeType.TEXT_NODE) {
-				if ((node as TextNode).isWhitespace) {
+			if (node instanceof TextNode) {
+				if (node.isWhitespace) {
 					return;
 				}
-				node.rawText = (<TextNode>node).trimmedRawText;
-			} else if (node.nodeType === NodeType.ELEMENT_NODE) {
-				(node as HTMLElement).removeWhitespace();
+				node.rawText = node.trimmedRawText;
+			} else if (node instanceof HTMLElement) {
+				node.removeWhitespace();
 			}
 			this.childNodes[o++] = node;
 		});
 		this.childNodes.length = o;
 
 		// remove whitespace between attributes
-		const attrs = Object.keys(this.rawAttributes)
-			.map((key) => {
-				const val = this.quoteAttribute(this.rawAttributes[key]);
-				if (val === 'null' || val === '""') return key;
-				return `${key}=${val}`;
-			})
-			.join(' ');
-		this.rawAttrs = attrs;
+		this.rawAttrs = this._buildRawAttrs(this.rawAttributes);
 		this._rawAttrsSeparator = ' ';
-		delete this._rawAttrs;
+		this._rawAttrs = undefined;
 		return this;
 	}
 
 	/**
 	 * Query CSS selector to find matching nodes.
 	 * @param  {string}         selector Simplified CSS selector
-	 * @return {HTMLElement[]}  matching elements
 	 */
-	public querySelectorAll(selector: string): HTMLElement[] {
-		return selectAll(selector, this as HTMLElement, selectOptions);
+	querySelectorAll(selector) {
+		return selectAll(selector, this, selectOptions);
 	}
 
 	/**
 	 * Query CSS Selector to find matching node.
 	 * @param  {string}         selector Simplified CSS selector
-	 * @return {(HTMLElement|null)}    matching node
 	 */
-	public querySelector(selector: string): HTMLElement | null {
-		// css-select 7 only visits element nodes. Matcher.findOne visits every
+	querySelector(selector) {
+		// css-select 7 only visits element nodes. findOne visits every
 		// node, so querySelector('!--') still finds comment nodes, as it did
 		// with css-select 5. _compileUnsafe is used because compile() would
 		// add an isTag() check that rejects comment nodes.
-		const query = _compileUnsafe<Node, HTMLElement>(selector, selectOptions, this);
-		const elems = prepareContext<Node, HTMLElement>(this, Matcher, query.shouldTestNextSiblings);
-		return Matcher.findOne(query, elems);
+		const self = /** @type {Node} */ (this);
+		const query = _compileUnsafe(selector, selectOptions, self);
+		const elems = prepareContext(self, Matcher, query.shouldTestNextSiblings);
+		// the query is typed for elements, but findOne passes it every node, comments too
+		const test = /** @type {(node: Node) => boolean} */ (/** @type {unknown} */ (query));
+		return /** @type {HTMLElement | null} */ (findOne(test, elems));
 	}
 
 	/**
 	 * Tests whether the node matches a given CSS selector.
 	 * @param  {string}   selector Simplified CSS selector
-	 * @return {boolean}
 	 */
-	public matches(selector: string): boolean {
-		return is(this as HTMLElement, selector, selectOptions);
+	matches(selector) {
+		return is(this, selector, selectOptions);
 	}
 
 	/**
 	 * find elements by their tagName
 	 * @param {string} tagName the tagName of the elements to select
 	 */
-	public getElementsByTagName(tagName: string): Array<HTMLElement> {
+	getElementsByTagName(tagName) {
 		const upperCasedTagName = tagName.toUpperCase();
-		const re: Array<Node> = [];
-		const stack: Array<number> = [];
+		/** @type {HTMLElement[]} */
+		const re = [];
+		/** @type {number[]} */
+		const stack = [];
 
-		let currentNodeReference = this as Node;
-		let index: number | undefined = 0;
+		/** @type {HTMLElement} */
+		let currentNodeReference = this;
+		/** @type {number | undefined} */
+		let index = 0;
 
 		// index turns to undefined once the stack is empty and the first condition occurs
 		// which happens once all relevant children are searched through
 		while (index !== undefined) {
-			let child: HTMLElement | undefined;
+			/** @type {Node | undefined} */
+			let child;
 			// make it work with sparse arrays
 			do {
-				child = currentNodeReference.childNodes[index++] as HTMLElement | undefined;
+				child = currentNodeReference.childNodes[index++];
 			} while (index < currentNodeReference.childNodes.length && child === undefined);
 
 			// if the child does not exist we move on with the last provided index (which belongs to the parentNode)
 			if (child === undefined) {
-				currentNodeReference = currentNodeReference.parentNode;
+				// the parent is only missing once the root is done, when the stack is empty and index becomes undefined
+				currentNodeReference = /** @type {HTMLElement} */ (currentNodeReference.parentNode);
 				index = stack.pop();
 
 				continue;
 			}
 
-			if (child.nodeType === NodeType.ELEMENT_NODE) {
+			if (child instanceof HTMLElement) {
 				// https://developer.mozilla.org/en-US/docs/Web/API/Element/getElementsByTagName#syntax
 				if (tagName === '*' || child.tagName === upperCasedTagName) re.push(child);
 
@@ -688,38 +693,42 @@ export default class HTMLElement extends Node {
 			}
 		}
 
-		return re as Array<HTMLElement>;
+		return re;
 	}
 
 	/**
 	 * find element by it's id
 	 * @param {string} id the id of the element to select
-	 * @returns {HTMLElement | null} the element with the given id or null if not found
 	 */
-	public getElementById(id: string): HTMLElement | null {
-		const stack: Array<number> = [];
+	getElementById(id) {
+		/** @type {number[]} */
+		const stack = [];
 
-		let currentNodeReference = this as Node;
-		let index: number | undefined = 0;
+		/** @type {HTMLElement} */
+		let currentNodeReference = this;
+		/** @type {number | undefined} */
+		let index = 0;
 
 		// index turns to undefined once the stack is empty and the first condition occurs
 		// which happens once all relevant children are searched through
 		while (index !== undefined) {
-			let child: HTMLElement | undefined;
+			/** @type {Node | undefined} */
+			let child;
 			// make it work with sparse arrays
 			do {
-				child = currentNodeReference.childNodes[index++] as HTMLElement | undefined;
+				child = currentNodeReference.childNodes[index++];
 			} while (index < currentNodeReference.childNodes.length && child === undefined);
 
 			// if the child does not exist we move on with the last provided index (which belongs to the parentNode)
 			if (child === undefined) {
-				currentNodeReference = currentNodeReference.parentNode;
+				// the parent is only missing once the root is done, when the stack is empty and index becomes undefined
+				currentNodeReference = /** @type {HTMLElement} */ (currentNodeReference.parentNode);
 				index = stack.pop();
 
 				continue;
 			}
 
-			if (child.nodeType === NodeType.ELEMENT_NODE) {
+			if (child instanceof HTMLElement) {
 				if (id && child._id === id) {
 					return child;
 				}
@@ -738,14 +747,14 @@ export default class HTMLElement extends Node {
 
 	/**
 	 * traverses the Element and its parents (heading toward the document root) until it finds a node that matches the provided selector string. Will return itself or the matching ancestor. If no such element exists, it returns null.
-	 * @param selector a DOMString containing a selector list
-	 * @returns {HTMLElement | null} the element with the given id or null if not found
+	 * @param {string} selector a DOMString containing a selector list
 	 */
-	public closest(selector: string): HTMLElement | null {
+	closest(selector) {
 		// Compiled once and tested against the real tree, so siblings and children count as in matches().
 		// Passing this element makes it `:scope`; without relativeSelector: false, that would limit every selector to its descendants.
-		const query = compile<Node, HTMLElement>(selector, { ...selectOptions, relativeSelector: false }, this);
-		let el = this as HTMLElement | null; // eslint-disable-line @typescript-eslint/no-this-alias
+		const query = compile(selector, { ...selectOptions, relativeSelector: false }, /** @type {Node} */ (this));
+		/** @type {HTMLElement | null} */
+		let el = this;
 		while (el) {
 			// The root of a parsed document has no tag name and is never a match, even inside another tree
 			if (el.rawTagName && query(el)) return el;
@@ -756,10 +765,10 @@ export default class HTMLElement extends Node {
 
 	/**
 	 * Append a child node to childNodes
-	 * @param  {Node} node node to append
-	 * @return {Node}      node appended
+	 * @template {Node} T
+	 * @param  {T} node node to append
 	 */
-	public appendChild<T extends Node = Node>(node: T) {
+	appendChild(node) {
 		this.append(node);
 		return node;
 	}
@@ -767,9 +776,8 @@ export default class HTMLElement extends Node {
 	/**
 	 * Get attributes
 	 * @access private
-	 * @return {Object} parsed and unescaped attributes
 	 */
-	public get attrs() {
+	get attrs() {
 		if (this._attrs) {
 			return this._attrs;
 		}
@@ -782,8 +790,9 @@ export default class HTMLElement extends Node {
 		return this._attrs;
 	}
 
-	public get attributes() {
-		const ret_attrs = {} as Record<string, string>;
+	get attributes() {
+		/** @type {Attributes} */
+		const ret_attrs = {};
 		const attrs = this.rawAttributes;
 		for (const key in attrs) {
 			const val = attrs[key] || '';
@@ -794,20 +803,19 @@ export default class HTMLElement extends Node {
 
 	/**
 	 * Get escaped (as-is) attributes
-	 * @return {Object} parsed attributes
 	 */
-	public get rawAttributes() {
+	get rawAttributes() {
 		if (this._rawAttrs) {
 			return this._rawAttrs;
 		}
-		const attrs = {} as RawAttributes;
+		/** @type {RawAttributes} */
+		const attrs = {};
 		if (this.rawAttrs) {
 			// Names and unquoted values end at ASCII whitespace; a name also ends at `/`, `>` or `=` and may be a lone `=` (WHATWG HTML 13.2.5.32-38)
-			const re = /(=[^\t\n\f\r />=]*|[^\t\n\f\r />=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*((?:'[^']*')|(?:"[^"]*")|[^\t\n\f\r ]*))?/g;
 			// Names already read, with ASCII letters in lower case
-			const names = new Set<string>();
-			let match: RegExpExecArray;
-			while ((match = re.exec(this.rawAttrs))) {
+			/** @type {Set<string>} */
+			const names = new Set();
+			for (const match of this.rawAttrs.matchAll(kAttributePattern)) {
 				const key = match[1];
 				// Reject `__proto__` to prevent prototype pollution (issue #129)
 				if (key === '__proto__') continue;
@@ -825,7 +833,19 @@ export default class HTMLElement extends Node {
 		return attrs;
 	}
 
-	public removeAttribute(key: string) {
+	/** @param {RawAttributes} attrs */
+	_buildRawAttrs(attrs) {
+		return Object.keys(attrs)
+			.map((name) => {
+				const val = this.quoteAttribute(attrs[name]);
+				if (val === 'null' || val === '""') return name;
+				return `${name}=${val}`;
+			})
+			.join(' ');
+	}
+
+	/** @param {string} key */
+	removeAttribute(key) {
 		const k2 = key.toLowerCase();
 		const attrs = this.rawAttributes;
 		for (const k of Object.keys(attrs)) {
@@ -839,18 +859,12 @@ export default class HTMLElement extends Node {
 		}
 		// Update rawString
 		this._rawAttrsSeparator = ' ';
-		this.rawAttrs = Object.keys(attrs)
-			.map((name) => {
-				const val = this.quoteAttribute(attrs[name]);
-				if (val === 'null' || val === '""') return name;
-				return `${name}=${val}`;
-			})
-			.join(' ');
+		this.rawAttrs = this._buildRawAttrs(attrs);
 		// Update this._id
 		if (k2 === 'id') {
 			this._id = '';
 		}
-		if (key.toLowerCase() === 'class') {
+		if (k2 === 'class') {
 			this.syncClassList();
 		}
 		return this;
@@ -859,24 +873,25 @@ export default class HTMLElement extends Node {
 	/**
 	 * Rebuild classList from the current class attribute
 	 */
-	private syncClassList() {
+	syncClassList() {
 		const attrs = this.rawAttributes;
 		const key = Object.keys(attrs).find((k) => k.toLowerCase() === 'class');
 		const value = key ? decodeAttribute(attrs[key] || '') : '';
 		this.classList._reset(splitClassNames(value));
 	}
 
-	public hasAttribute(key: string) {
-		return hasOwn(this.attrs, key.toLowerCase());
+	/** @param {string} key */
+	hasAttribute(key) {
+		return Object.hasOwn(this.attrs, key.toLowerCase());
 	}
 
 	/**
 	 * Get an attribute
-	 * @return {string | undefined} value of the attribute; or undefined if not exist
+	 * @param {string} key
 	 */
-	public getAttribute(key: string): string | undefined {
+	getAttribute(key) {
 		const k = key.toLowerCase();
-		return hasOwn(this.attrs, k) ? this.attrs[k] : undefined;
+		return Object.hasOwn(this.attrs, k) ? this.attrs[k] : undefined;
 	}
 
 	/**
@@ -884,7 +899,7 @@ export default class HTMLElement extends Node {
 	 * @param {string} key The attribute name
 	 * @param {string} value The value to set, or null / undefined to remove an attribute
 	 */
-	public setAttribute(key: string, value: string) {
+	setAttribute(key, value) {
 		if (arguments.length < 2) {
 			throw new Error("Failed to execute 'setAttribute' on 'Element'");
 		}
@@ -896,23 +911,18 @@ export default class HTMLElement extends Node {
 				break;
 			}
 		}
-		attrs[key] = String(value);
+		const str = String(value);
+		attrs[key] = str;
 		// update this.attrs
 		if (this._attrs) {
-			this._attrs[k2] = decodeAttribute(attrs[key]);
+			this._attrs[k2] = decodeAttribute(str);
 		}
 		// Update rawString
 		this._rawAttrsSeparator = ' ';
-		this.rawAttrs = Object.keys(attrs)
-			.map((name) => {
-				const val = this.quoteAttribute(attrs[name]);
-				if (val === 'null' || val === '""') return name;
-				return `${name}=${val}`;
-			})
-			.join(' ');
+		this.rawAttrs = this._buildRawAttrs(attrs);
 		// Update this._id
-		if (/^id$/i.test(k2)) {
-			this._id = this.getAttribute('id');
+		if (k2 === 'id') {
+			this._id = this.getAttribute('id') || '';
 		}
 		if (k2 === 'class') {
 			this.syncClassList();
@@ -924,7 +934,7 @@ export default class HTMLElement extends Node {
 	 * Replace all the attributes of the HTMLElement by the provided attributes
 	 * @param {Attributes} attributes the new attribute set
 	 */
-	public setAttributes(attributes: Attributes) {
+	setAttributes(attributes) {
 		// Invalidate current this.attributes
 		if (this._attrs) {
 			delete this._attrs;
@@ -948,7 +958,11 @@ export default class HTMLElement extends Node {
 		return this;
 	}
 
-	public insertAdjacentHTML(where: InsertPosition, html: string) {
+	/**
+	 * @param {'beforebegin' | 'afterbegin' | 'beforeend' | 'afterend'} where
+	 * @param {string} html
+	 */
+	insertAdjacentHTML(where, html) {
 		if (arguments.length < 2) {
 			throw new Error('2 arguments required');
 		}
@@ -963,98 +977,82 @@ export default class HTMLElement extends Node {
 		} else if (where === 'beforebegin') {
 			this.before(...p.childNodes);
 		} else {
-			throw new Error(
-				`The value provided ('${where as string}') is not one of 'beforebegin', 'afterbegin', 'beforeend', or 'afterend'`
-			);
+			throw new Error(`The value provided ('${where}') is not one of 'beforebegin', 'afterbegin', 'beforeend', or 'afterend'`);
 		}
 		return this;
 	}
 
-	/** Prepend nodes or strings to this node's children. */
-	public prepend(...insertable: NodeInsertable[]) {
+	/** Prepend nodes or strings to this node's children.
+	 * @param {...(string | Node)} insertable
+	 */
+	prepend(...insertable) {
 		const nodes = resolveInsertable(insertable);
 		resetParent(nodes, this);
 		this.childNodes.unshift(...nodes);
 	}
-	/** Append nodes or strings to this node's children. */
-	public append(...insertable: NodeInsertable[]) {
+	/** Append nodes or strings to this node's children.
+	 * @param {...(string | Node)} insertable
+	 */
+	append(...insertable) {
 		const nodes = resolveInsertable(insertable);
 		resetParent(nodes, this);
 		this.childNodes.push(...nodes);
 	}
-	/** Insert nodes or strings before this node. */
-	public before(...insertable: NodeInsertable[]) {
+	/**
+	 * Insert nodes or strings before this node.
+	 * @param {...NodeInsertable} insertable
+	 */
+	before(...insertable) {
 		insertBeside(this, insertable, 0);
 	}
-	/** Insert nodes or strings after this node. */
-	public after(...insertable: NodeInsertable[]) {
+	/**
+	 * Insert nodes or strings after this node.
+	 * @param {...NodeInsertable} insertable
+	 */
+	after(...insertable) {
 		insertBeside(this, insertable, 1);
 	}
 
-	public get nextSibling(): Node | null {
-		if (this.parentNode) {
-			const children = this.parentNode.childNodes;
-			let i = 0;
-			while (i < children.length) {
-				const child = children[i++];
-				if (this === child) return children[i] || null;
-			}
-			return null;
-		}
+	get nextSibling() {
+		const children = this.parentNode?.childNodes;
+		const idx = children?.indexOf(this) ?? -1;
+		return idx === -1 ? null : children?.[idx + 1] || null;
 	}
 
-	public get nextElementSibling(): HTMLElement | null {
-		if (this.parentNode) {
-			const children = this.parentNode.childNodes;
-			let i = 0;
-			let find = false;
-			while (i < children.length) {
-				const child = children[i++];
-				if (find) {
-					if (child instanceof HTMLElement) {
-						return child || null;
-					}
-				} else if (this === child) {
-					find = true;
-				}
-			}
-			return null;
+	/** @returns {HTMLElement | null} */
+	get nextElementSibling() {
+		if (!this.parentNode) return null;
+		const children = this.parentNode.childNodes;
+		const idx = children.indexOf(this);
+		if (idx === -1) return null;
+		for (let i = idx + 1; i < children.length; i++) {
+			const sibling = children[i];
+			if (sibling instanceof HTMLElement) return sibling;
 		}
+		return null;
 	}
 
-	public get previousSibling(): Node | null {
-		if (this.parentNode) {
-			const children = this.parentNode.childNodes;
-			let i = children.length;
-			while (i > 0) {
-				const child = children[--i];
-				if (this === child) return children[i - 1] || null;
-			}
-			return null;
-		}
+	get previousSibling() {
+		const children = this.parentNode?.childNodes;
+		const idx = children?.indexOf(this) ?? -1;
+		return idx === -1 ? null : children?.[idx - 1] || null;
 	}
 
-	public get previousElementSibling(): HTMLElement | null {
-		if (this.parentNode) {
-			const children = this.parentNode.childNodes;
-			let i = children.length;
-			let find = false;
-			while (i > 0) {
-				const child = children[--i];
-				if (find) {
-					if (child instanceof HTMLElement) {
-						return child || null;
-					}
-				} else if (this === child) {
-					find = true;
-				}
-			}
-			return null;
+	/** @returns {HTMLElement | null} */
+	get previousElementSibling() {
+		if (!this.parentNode) return null;
+		const children = this.parentNode.childNodes;
+		let i = children.indexOf(this) - 1;
+		while (i >= 0) {
+			const sibling = children[i];
+			if (sibling instanceof HTMLElement) return sibling;
+			i--;
 		}
+		return null;
 	}
 
 	/** Get all childNodes of type {@link HTMLElement}. */
-	public get children(): HTMLElement[] {
+	get children() {
 		const children = [];
 		for (const childNode of this.childNodes) {
 			if (childNode instanceof HTMLElement) {
@@ -1066,52 +1064,50 @@ export default class HTMLElement extends Node {
 
 	/**
 	 * Get the first child node.
-	 * @return The first child or undefined if none exists.
 	 */
-	public get firstChild(): Node | undefined {
-		return this.childNodes[0];
+	get firstChild() {
+		return this.childNodes.at(0);
 	}
 	/**
 	 * Get the first child node of type {@link HTMLElement}.
-	 * @return The first child element or undefined if none exists.
 	 */
-	public get firstElementChild(): HTMLElement | undefined {
-		return this.children[0];
+	get firstElementChild() {
+		return this.children.at(0);
 	}
 
 	/**
 	 * Get the last child node.
-	 * @return The last child or undefined if none exists.
 	 */
-	public get lastChild(): Node | undefined {
-		return arr_back(this.childNodes);
+	get lastChild() {
+		return this.childNodes.at(-1);
 	}
 	/**
-	 * Get the last child node of type {@link HTMLElement}.
-	 * @return The last child element or undefined if none exists.
+	 * Get the last child node of type HTMLElement, or undefined if none exists.
 	 */
-	public get lastElementChild(): HTMLElement | undefined {
-		return this.children[this.children.length - 1];
+	get lastElementChild() {
+		return this.children.at(-1);
 	}
 
-	public get childElementCount(): number {
+	get childElementCount() {
 		return this.children.length;
 	}
 
-	public get classNames() {
+	get classNames() {
 		return this.classList.toString();
 	}
 
 	/** Clone this Node */
-	public clone() {
+	clone() {
 		return parse(this.toString(), this._parseOptions).firstChild;
 	}
 }
 
 // #xB7 | [#xC0-#xD6] | [#xD8-#xF6] | [#xF8-#x37D] | [#x37F-#x1FFF] | [#x200C-#x200D] | [#x203F-#x2040] | [#x2070-#x218F] | [#x2C00-#x2FEF] | [#x3001-#xD7FF] | [#xF900-#xFDCF] | [#xFDF0-#xFFFD] | [#x10000-#xEFFFF]
 // https://html.spec.whatwg.org/multipage/custom-elements.html#valid-custom-element-name
-const kMarkupPattern = /<!--(?:-?>|[\s\S]*?--!?>|[\s\S]*)|<(\/?)([a-zA-Z][-.:0-9_a-zA-Z@\xB7\xC0-\xD6\xD8-\xF6\u00F8-\u03A1\u03A3-\u03D9\u03DB-\u03EF\u03F7-\u03FF\u0400-\u04FF\u0500-\u052F\u1D00-\u1D2B\u1D6B-\u1D77\u1D79-\u1D9A\u1E00-\u1E9B\u1F00-\u1F15\u1F18-\u1F1D\u1F20-\u1F45\u1F48-\u1F4D\u1F50-\u1F57\u1F59\u1F5B\u1F5D\u1F5F-\u1F7D\u1F80-\u1FB4\u1FB6-\u1FBC\u1FBE\u1FC2-\u1FC4\u1FC6-\u1FCC\u1FD0-\u1FD3\u1FD6-\u1FDB\u1FE0-\u1FEC\u1FF2-\u1FF4\u1FF6-\u1FFC\u2126\u212A-\u212B\u2132\u214E\u2160-\u2188\u2C60-\u2C7F\uA722-\uA787\uA78B-\uA78E\uA790-\uA7AD\uA7B0-\uA7B7\uA7F7-\uA7FF\uAB30-\uAB5A\uAB5C-\uAB5F\uAB64-\uAB65\uFB00-\uFB06\uFB13-\uFB17\uFF21-\uFF3A\uFF41-\uFF5A\x37F-\u1FFF\u200C-\u200D\u203F-\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]*)((?:\s+[^>]*?(?:(?:'[^']*')|(?:"[^"]*"))?)*)\s*(\/?)>/gu;
-const kMarkupPatternWithCDATA = /<!--(?:-?>|[\s\S]*?--!?>|[\s\S]*)|<!\[CDATA\[(?:[\s\S]*?\]\]>|[\s\S]*)|<(\/?)([a-zA-Z][-.:0-9_a-zA-Z@\xB7\xC0-\xD6\xD8-\xF6\u00F8-\u03A1\u03A3-\u03D9\u03DB-\u03EF\u03F7-\u03FF\u0400-\u04FF\u0500-\u052F\u1D00-\u1D2B\u1D6B-\u1D77\u1D79-\u1D9A\u1E00-\u1E9B\u1F00-\u1F15\u1F18-\u1F1D\u1F20-\u1F45\u1F48-\u1F4D\u1F50-\u1F57\u1F59\u1F5B\u1F5D\u1F5F-\u1F7D\u1F80-\u1FB4\u1FB6-\u1FBC\u1FBE\u1FC2-\u1FC4\u1FC6-\u1FCC\u1FD0-\u1FD3\u1FD6-\u1FDB\u1FE0-\u1FEC\u1FF2-\u1FF4\u1FF6-\u1FFC\u2126\u212A-\u212B\u2132\u214E\u2160-\u2188\u2C60-\u2C7F\uA722-\uA787\uA78B-\uA78E\uA790-\uA7AD\uA7B0-\uA7B7\uA7F7-\uA7FF\uAB30-\uAB5A\uAB5C-\uAB5F\uAB64-\uAB65\uFB00-\uFB06\uFB13-\uFB17\uFF21-\uFF3A\uFF41-\uFF5A\x37F-\u1FFF\u200C-\u200D\u203F-\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]*)((?:\s+[^>]*?(?:(?:'[^']*')|(?:"[^"]*"))?)*)\s*(\/?)>/gu;
+const kMarkupPattern =
+	/<!--(?:-?>|[\s\S]*?--!?>|[\s\S]*)|<(\/?)([a-zA-Z][-.:0-9_a-zA-Z@\xB7\xC0-\xD6\xD8-\xF6\u00F8-\u03A1\u03A3-\u03D9\u03DB-\u03EF\u03F7-\u03FF\u0400-\u04FF\u0500-\u052F\u1D00-\u1D2B\u1D6B-\u1D77\u1D79-\u1D9A\u1E00-\u1E9B\u1F00-\u1F15\u1F18-\u1F1D\u1F20-\u1F45\u1F48-\u1F4D\u1F50-\u1F57\u1F59\u1F5B\u1F5D\u1F5F-\u1F7D\u1F80-\u1FB4\u1FB6-\u1FBC\u1FBE\u1FC2-\u1FC4\u1FC6-\u1FCC\u1FD0-\u1FD3\u1FD6-\u1FDB\u1FE0-\u1FEC\u1FF2-\u1FF4\u1FF6-\u1FFC\u2126\u212A-\u212B\u2132\u214E\u2160-\u2188\u2C60-\u2C7F\uA722-\uA787\uA78B-\uA78E\uA790-\uA7AD\uA7B0-\uA7B7\uA7F7-\uA7FF\uAB30-\uAB5A\uAB5C-\uAB5F\uAB64-\uAB65\uFB00-\uFB06\uFB13-\uFB17\uFF21-\uFF3A\uFF41-\uFF5A\x37F-\u1FFF\u200C-\u200D\u203F-\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]*)((?:\s+[^>]*?(?:(?:'[^']*')|(?:"[^"]*"))?)*)\s*(\/?)>/gu;
+const kMarkupPatternWithCDATA =
+	/<!--(?:-?>|[\s\S]*?--!?>|[\s\S]*)|<!\[CDATA\[(?:[\s\S]*?\]\]>|[\s\S]*)|<(\/?)([a-zA-Z][-.:0-9_a-zA-Z@\xB7\xC0-\xD6\xD8-\xF6\u00F8-\u03A1\u03A3-\u03D9\u03DB-\u03EF\u03F7-\u03FF\u0400-\u04FF\u0500-\u052F\u1D00-\u1D2B\u1D6B-\u1D77\u1D79-\u1D9A\u1E00-\u1E9B\u1F00-\u1F15\u1F18-\u1F1D\u1F20-\u1F45\u1F48-\u1F4D\u1F50-\u1F57\u1F59\u1F5B\u1F5D\u1F5F-\u1F7D\u1F80-\u1FB4\u1FB6-\u1FBC\u1FBE\u1FC2-\u1FC4\u1FC6-\u1FCC\u1FD0-\u1FD3\u1FD6-\u1FDB\u1FE0-\u1FEC\u1FF2-\u1FF4\u1FF6-\u1FFC\u2126\u212A-\u212B\u2132\u214E\u2160-\u2188\u2C60-\u2C7F\uA722-\uA787\uA78B-\uA78E\uA790-\uA7AD\uA7B0-\uA7B7\uA7F7-\uA7FF\uAB30-\uAB5A\uAB5C-\uAB5F\uAB64-\uAB65\uFB00-\uFB06\uFB13-\uFB17\uFF21-\uFF3A\uFF41-\uFF5A\x37F-\u1FFF\u200C-\u200D\u203F-\u2040\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD]*)((?:\s+[^>]*?(?:(?:'[^']*')|(?:"[^"]*"))?)*)\s*(\/?)>/gu;
 // const kMarkupPattern = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][-.:0-9_a-zA-Z]*)((?:\s+[^>]*?(?:(?:'[^']*')|(?:"[^"]*"))?)*)\s*(\/?)>/g;
 // Quick check before walking the attributes. kAttributePattern starts a name after whitespace, `/`, `>`
 // or right after a quoted value, as in `a="x"class=y` and `/id=y` (WHATWG HTML 13.2.5.39 and 13.2.5.40)
@@ -1123,10 +1119,12 @@ const kAttributePattern = /(=[^\t\n\f\r />=]*|[^\t\n\f\r />=]+)(?:[\t\n\f\r ]*=[
  * True when the last attribute has an unquoted value, possibly empty, that runs to the end,
  * so a `/` right after it belongs to the value (WHATWG HTML 13.2.5.35 and 13.2.5.38).
  * Walks the attributes like rawAttributes, so names, values and whitespace follow the same rules.
+ * @param {string} attributes
  */
-function endsWithUnquotedValue(attributes: string) {
-	let last: RegExpExecArray | null = null;
-	for (let attMatch; (attMatch = kAttributePattern.exec(attributes));) last = attMatch;
+function endsWithUnquotedValue(attributes) {
+	/** @type {RegExpExecArray | null} */
+	let last = null;
+	for (let attMatch; (attMatch = kAttributePattern.exec(attributes)); ) last = attMatch;
 	if (!last || last.index + last[0].length !== attributes.length) return false;
 	const val = last[2];
 	return val !== undefined && val[0] !== `'` && val[0] !== `"`;
@@ -1136,6 +1134,7 @@ function endsWithUnquotedValue(attributes: string) {
 // table is left out: without a doctype (quirks mode) a table stays inside the p.
 // li, dt and dd are not in that list, but their start tags close an open p too (HTML spec, "in body").
 // So do center, dir, listing, plaintext, summary and xmp. xmp and plaintext still keep their content as text.
+// prettier-ignore
 const kClosesParagraph = {
 	address: true, article: true, aside: true, blockquote: true, details: true, dialog: true, div: true, dl: true,
 	fieldset: true, figcaption: true, figure: true, footer: true, form: true, h1: true, h2: true, h3: true, h4: true,
@@ -1149,9 +1148,11 @@ const kClosesParagraph = {
 	CENTER: true, DIR: true, LISTING: true, PLAINTEXT: true, SUMMARY: true, XMP: true,
 };
 // A heading start tag ends an open heading of any level (HTML spec, "in body").
+// prettier-ignore
 const kClosesHeading = {
 	h1: true, h2: true, h3: true, h4: true, h5: true, h6: true, H1: true, H2: true, H3: true, H4: true, H5: true, H6: true,
 };
+/** @type {Record<string, Record<string, boolean>>} */
 const kElementsClosedByOpening = {
 	li: { li: true, LI: true },
 	LI: { li: true, LI: true },
@@ -1194,7 +1195,8 @@ const kElementsClosedByOpening = {
 	RT: { rt: true, rp: true, RT: true, RP: true },
 	rp: { rt: true, rp: true, RT: true, RP: true },
 	RP: { rt: true, rp: true, RT: true, RP: true },
-} as Record<string, Record<string, boolean>>;
+};
+/** @type {Record<string, Record<string, boolean>>} */
 const kElementsClosedByClosing = {
 	li: { ul: true, ol: true, UL: true, OL: true },
 	LI: { ul: true, ol: true, UL: true, OL: true },
@@ -1229,38 +1231,11 @@ const kElementsClosedByClosing = {
 	RT: { ruby: true, RUBY: true },
 	rp: { ruby: true, RUBY: true },
 	RP: { ruby: true, RUBY: true },
-} as Record<string, Record<string, boolean>>;
+};
+/** @type {Record<string, Record<string, boolean>>} */
 const kElementsClosedByClosingExcept = {
 	p: { a: true, audio: true, del: true, ins: true, map: true, noscript: true, video: true },
-} as Record<string, Record<string, boolean>>;
-
-export interface Options {
-	lowerCaseTagName?: boolean;
-	comment?: boolean;
-	/**
-	 * @see PR #215 for explanation
-	 */
-	fixNestedATags?: boolean;
-	parseNoneClosedTags?: boolean;
-	/**
-	 * When true, preserves invalid HTML nesting (e.g., <p><p>bar</p></p>) instead of auto-closing tags
-	 */
-	preserveTagNesting?: boolean;
-	blockTextElements: {
-		[tag: string]: boolean;
-	};
-	voidTag?: {
-		/**
-		 * options, default value is ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']
-		 */
-		tags?: string[];
-		/**
-		 * void tag serialisation, add a final slash <br/>
-		 */
-		closingSlash?: boolean;
-	};
-	closeAllByClosing?: boolean;
-}
+};
 
 const frameflag = 'documentfragmentcontainer';
 const kDefaultBlockTextElements = /^(?:script|noscript|style|pre|textarea|title|iframe|xmp|noembed|noframes)$/i;
@@ -1283,7 +1258,11 @@ const kElementsKeptAtEOF = new Set([
 	'frameset',
 ]);
 
-function matchesTagName(openTag: string | null, tagName: string) {
+/**
+ * @param {string | null} openTag
+ * @param {string} tagName
+ */
+function matchesTagName(openTag, tagName) {
 	if (openTag === tagName) return true;
 	if (!openTag || openTag.length !== tagName.length) return false;
 
@@ -1298,7 +1277,12 @@ function matchesTagName(openTag: string | null, tagName: string) {
 	return true;
 }
 
-function findBlockTextClose(data: string, tagName: string, start: number) {
+/**
+ * @param {string} data
+ * @param {string} tagName
+ * @param {number} start
+ */
+function findBlockTextClose(data, tagName, start) {
 	let closeIndex = data.indexOf('</', start);
 	while (closeIndex !== -1) {
 		let offset = 0;
@@ -1317,7 +1301,8 @@ function findBlockTextClose(data: string, tagName: string, start: number) {
 	return -1;
 }
 
-function escapeRegExp(value: string) {
+/** @param {string} value */
+function escapeRegExp(value) {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
@@ -1325,36 +1310,44 @@ function escapeRegExp(value: string) {
  * Parses HTML and returns a root element
  * Parse a chuck of HTML source.
  * @param  {string} data      html
- * @return {HTMLElement}      root element
+ * @param {Partial<Options>} [options]
  */
-export function base_parse(data: string, options = {} as Partial<Options>) {
+export function base_parse(data, options = {}) {
 	const voidTag = new VoidTag(options?.voidTag?.closingSlash, options?.voidTag?.tags);
 	const hasCDATA = data.includes('<![CDATA[');
 	let markupPattern = hasCDATA ? kMarkupPatternWithCDATA : kMarkupPattern;
 	const configuredBlockTextElements = options.blockTextElements;
-	const kBlockTextElements = configuredBlockTextElements ?
-		new RegExp(`^(?:${Object.keys(configuredBlockTextElements).map(escapeRegExp).join('|')})$`, 'i') :
-		kDefaultBlockTextElements;
-	const kIgnoreElements = configuredBlockTextElements ?
-		new Set(Object.keys(configuredBlockTextElements).filter((tag) => configuredBlockTextElements[tag]).map((tag) => tag.toLowerCase())) :
-		undefined;
+	const kBlockTextElements = configuredBlockTextElements
+		? new RegExp(`^(?:${Object.keys(configuredBlockTextElements).map(escapeRegExp).join('|')})$`, 'i')
+		: kDefaultBlockTextElements;
+	const kIgnoreElements = configuredBlockTextElements
+		? new Set(
+				Object.keys(configuredBlockTextElements)
+					.filter((tag) => configuredBlockTextElements[tag])
+					.map((tag) => tag.toLowerCase())
+			)
+		: undefined;
 
-	function element_should_be_ignore(tag: string) {
+	/** @param {string} tag */
+	function element_should_be_ignore(tag) {
 		return !kIgnoreElements || kIgnoreElements.has(tag);
 	}
 
-	function is_block_text_element(tag: string) {
+	/** @param {string} tag */
+	function is_block_text_element(tag) {
 		return kBlockTextElements.test(tag);
 	}
 
-	const createRange = (startPos: number, endPos: number): [number, number] => [startPos - frameFlagOffset, endPos - frameFlagOffset];
+	/** @type {(startPos: number, endPos: number) => [number, number]} */
+	const createRange = (startPos, endPos) => [startPos - frameFlagOffset, endPos - frameFlagOffset];
 	const root = new HTMLElement(null, {}, '', null, [0, data.length], voidTag, options);
 
 	let currentParent = root;
 	const stack = [root];
 	let lastTextPos = -1;
-	let noNestedTagIndex: undefined | number = undefined;
-	let match: RegExpExecArray;
+	let noNestedTagIndex = undefined;
+	let match;
+
 	// https://github.com/taoqf/node-html-parser/issues/38
 	data = `<${frameflag}>${data}</${frameflag}>`;
 	const { lowerCaseTagName, fixNestedATags } = options;
@@ -1363,14 +1356,17 @@ export function base_parse(data: string, options = {} as Partial<Options>) {
 	const frameFlagOffset = frameflag.length + 2;
 
 	// An element without an end tag of its own ends at endPos: the start of the tag that closes it, or the end of the input
-	const setImpliedEnd = (el: HTMLElement, endPos: number) => {
-		(<[number, number]>el.range)[1] = createRange(-1, endPos)[1];
+	/**
+	 * @param {HTMLElement} el
+	 * @param {number} endPos
+	 */
+	const setImpliedEnd = (el, endPos) => {
+		el.range[1] = endPos - frameFlagOffset;
 	};
 
 	markupPattern.lastIndex = 0;
 	while ((match = markupPattern.exec(data))) {
 		// Note: Object destructuring here consistently tests as higher performance than array destructuring
-		// eslint-disable-next-line prefer-const
 		let { 0: matchText, 1: leadingSlash, 2: tagName, 3: attributes, 4: closingSlash } = match;
 		const matchLength = matchText.length;
 		const tagStartPos = markupPattern.lastIndex - matchLength;
@@ -1420,9 +1416,9 @@ export function base_parse(data: string, options = {} as Partial<Options>) {
 		if (matchText[1] === '!') {
 			if (options.comment) {
 				const closed = tagEndPos < data.length;
-				const text = closed ?
-					matchText.slice(4, matchText.endsWith('--!>') ? -4 : -3) :
-					data.substring(tagStartPos + 4, dataEndPos).replace(/(?:--!?|-)$/, '');
+				const text = closed
+					? matchText.slice(4, matchText.endsWith('--!>') ? -4 : -3)
+					: data.substring(tagStartPos + 4, dataEndPos).replace(/(?:--!?|-)$/, '');
 				currentParent.appendChild(new CommentNode(text, null, createRange(tagStartPos, closed ? tagEndPos : dataEndPos)));
 			}
 			continue;
@@ -1435,14 +1431,15 @@ export function base_parse(data: string, options = {} as Partial<Options>) {
 		// Handle opening tags (ie. <this> not </that>)
 		if (!leadingSlash) {
 			/* Populate attributes */
-			const attrs = {} as Record<string, string>;
+			/** @type {Record<string, string>} */
+			const attrs = {};
 			if (kIdOrClassPattern.test(attributes)) {
-				for (let attMatch; (attMatch = kAttributePattern.exec(attributes));) {
+				for (let attMatch; (attMatch = kAttributePattern.exec(attributes)); ) {
 					const { 1: key, 2: val } = attMatch;
 					if (key.length !== 2 && key.length !== 5) continue;
 					const name = key.toLowerCase();
 					// As in HTML, the first id / class wins; the value is decoded like getAttribute()
-					if ((name === 'id' || name === 'class') && !hasOwn(attrs, name)) {
+					if ((name === 'id' || name === 'class') && !Object.hasOwn(attrs, name)) {
 						const isQuoted = val !== undefined && (val[0] === `'` || val[0] === `"`);
 						const value = isQuoted ? val.slice(1, val.length - 1) : val || '';
 						attrs[name] = value.includes('&') ? decodeAttribute(value) : value;
@@ -1452,7 +1449,7 @@ export function base_parse(data: string, options = {} as Partial<Options>) {
 
 			if (!closingSlash && !options.preserveTagNesting) {
 				// One opening tag can end a cell, its row, and its table section.
-				while (kElementsClosedByOpening[currentParent.rawTagName as IRawTagName]?.[tagName]) {
+				while (kElementsClosedByOpening[currentParent.rawTagName]?.[tagName]) {
 					setImpliedEnd(currentParent, tagStartPos);
 					stack.pop();
 					currentParent = arr_back(stack);
@@ -1468,7 +1465,15 @@ export function base_parse(data: string, options = {} as Partial<Options>) {
 				noNestedTagIndex = stack.length;
 			}
 
-			const element = new HTMLElement(tagName, attrs, attributes.slice(1), null, createRange(tagStartPos, tagEndPos), voidTag, options);
+			const element = new HTMLElement(
+				tagName,
+				attrs,
+				attributes.slice(1),
+				null,
+				createRange(tagStartPos, tagEndPos),
+				voidTag,
+				options
+			);
 			if (attributes && attributes[0] !== ' ') {
 				// Keep a line break or tab before the first attribute
 				element._rawAttrsSeparator = attributes[0];
@@ -1514,12 +1519,12 @@ export function base_parse(data: string, options = {} as Partial<Options>) {
 				if (noNestedTagIndex != null && (tagName === 'a' || tagName === 'A')) noNestedTagIndex = undefined;
 				if (matchesTagName(currentParent.rawTagName, tagName)) {
 					// Update range end for closed tag
-					(<[number, number]>currentParent.range)[1] = createRange(-1, Math.max(lastTextPos, tagEndPos))[1];
+					currentParent.range[1] = Math.max(lastTextPos, tagEndPos) - frameFlagOffset;
 					stack.pop();
 					currentParent = arr_back(stack);
 					break;
 				} else {
-					const parentTagName = currentParent.tagName as 'LI' | 'A' | 'B' | 'I' | 'P' | 'TD' | 'TH';
+					const parentTagName = currentParent.tagName;
 					// Trying to close current tag, and move on
 					if (kElementsClosedByClosing[parentTagName]) {
 						if (kElementsClosedByClosing[parentTagName][tagName]) {
@@ -1529,10 +1534,7 @@ export function base_parse(data: string, options = {} as Partial<Options>) {
 							continue;
 						}
 					}
-					const openTag =
-						currentParent.rawTagName ?
-							currentParent.rawTagName.toLowerCase() :
-							'';
+					const openTag = currentParent.rawTagName ? currentParent.rawTagName.toLowerCase() : '';
 					if (kElementsClosedByClosingExcept[openTag]) {
 						const closingTag = tagName.toLowerCase();
 						if (stack.length > 1) {
@@ -1550,22 +1552,22 @@ export function base_parse(data: string, options = {} as Partial<Options>) {
 							}
 						}
 					}
-          if (options.closeAllByClosing === true) {
-            // If tag was opened, close all nested tags
-            let i;
-            for (i = stack.length - 2; i >= 0; i--) {
-              if (matchesTagName(stack[i].rawTagName, tagName)) break;
-            }
-            if (i >= 0) {
-              while (stack.length > i) {
+					if (options.closeAllByClosing === true) {
+						// If tag was opened, close all nested tags
+						let i;
+						for (i = stack.length - 2; i >= 0; i--) {
+							if (matchesTagName(stack[i].rawTagName, tagName)) break;
+						}
+						if (i >= 0) {
+							while (stack.length > i) {
 								// Only the outermost one is closed by this end tag
 								setImpliedEnd(currentParent, stack.length - 1 === i ? tagEndPos : tagStartPos);
 								stack.pop();
 								currentParent = arr_back(stack);
-              }
-              continue;
-            }
-          }
+							}
+							continue;
+						}
+					}
 					// Use aggressive strategy to handle unmatching markups.
 					break;
 				}
@@ -1580,14 +1582,17 @@ export function base_parse(data: string, options = {} as Partial<Options>) {
 /**
  * Parses HTML and returns a root element
  * Parse a chuck of HTML source.
+ * @param {string} data
+ * @param {Partial<Options>} [options]
  */
-export function parse(data: string, options = {} as Partial<Options>) {
+export function parse(data, options = {}) {
 	const stack = base_parse(data, options);
 
 	const [root] = stack;
 	while (stack.length > 1) {
 		// Handle each error elements.
 		const last = stack.pop();
+		if (!last) break;
 		const oneBefore = arr_back(stack);
 		// plaintext ends at end-of-input by definition, raw-text/RCDATA elements
 		// keep their content as text, and template contents are inert in browsers. Dropping them
@@ -1602,13 +1607,12 @@ export function parse(data: string, options = {} as Partial<Options>) {
 				// this is wrong, becouse this will put the H3 outside the current right position which should be inside the current Html Element, see issue 152 for more info
 				if (options.parseNoneClosedTags !== true) {
 					oneBefore.removeChild(last);
-					reparentChildren(last, oneBefore.parentNode);
+					reparentChildren(last, /** @type {HTMLElement} */ (oneBefore.parentNode));
 					stack.pop();
 				}
 			} else {
 				// Single error  <div> <h3> </div> handle: Just removes <h3>
 				// Why remove? this is already a HtmlElement and the missing <H3> is already added in this case. see issue 152 for more info
-				// eslint-disable-next-line no-lonely-if
 				if (options.parseNoneClosedTags !== true) {
 					oneBefore.removeChild(last);
 					reparentChildren(last, oneBefore);
@@ -1618,19 +1622,17 @@ export function parse(data: string, options = {} as Partial<Options>) {
 			// If it's final element just skip.
 		}
 	}
-	// response.childNodes.forEach((node) => {
-	// 	if (node instanceof HTMLElement) {
-	// 		node.parentNode = null;
-	// 	}
-	// });
 	return root;
 }
 
 /**
  * Parses content that is set on an element. As when parsing a document, the content
  * of script and style is raw text, unless blockTextElements leaves the element out.
+ * @param {HTMLElement} el
+ * @param {string} content
+ * @param {Partial<Options>} options
  */
-function parseContent(el: HTMLElement, content: string, options: Partial<Options>) {
+function parseContent(el, content, options) {
 	const blockTextTags = options.blockTextElements && Object.keys(options.blockTextElements);
 	if (!isRawTextElement(el) || (blockTextTags && !blockTextTags.some((tag) => tag.toLowerCase() === el.localName))) {
 		return parse(content, options);
@@ -1640,7 +1642,11 @@ function parseContent(el: HTMLElement, content: string, options: Partial<Options
 	return root;
 }
 
-function reparentChildren(source: HTMLElement, parent: HTMLElement) {
+/**
+ * @param {HTMLElement} source
+ * @param {HTMLElement} parent
+ */
+function reparentChildren(source, parent) {
 	const children = source.childNodes;
 	source.childNodes = [];
 	for (const child of children) {
@@ -1654,8 +1660,9 @@ function reparentChildren(source: HTMLElement, parent: HTMLElement) {
 /**
  * Resolves a list of {@link NodeInsertable} to a list of nodes,
  * and removes nodes from any potential parent.
+ * @param {(string | Node)[]} insertable
  */
-function resolveInsertable(insertable: NodeInsertable[]): Node[] {
+function resolveInsertable(insertable) {
 	return insertable.map((val) => {
 		if (typeof val === 'string') {
 			return new TextNode(val);
@@ -1667,8 +1674,11 @@ function resolveInsertable(insertable: NodeInsertable[]): Node[] {
 
 /**
  * Inserts nodes before (offset 0) or after (offset 1) an element, which may be one of them.
+ * @param {HTMLElement} el
+ * @param {NodeInsertable[]} insertable
+ * @param {0 | 1} offset
  */
-function insertBeside(el: HTMLElement, insertable: NodeInsertable[], offset: 0 | 1) {
+function insertBeside(el, insertable, offset) {
 	const parent = el.parentNode;
 	if (!parent) return;
 	// As in the DOM, the place is given by the next sibling that is not one of the nodes to insert.
@@ -1686,8 +1696,9 @@ function insertBeside(el: HTMLElement, insertable: NodeInsertable[], offset: 0 |
 
 /**
  * Removes nodes from their parents, in one pass per parent.
+ * @param {Node[]} nodes
  */
-function detach(nodes: Node[]) {
+function detach(nodes) {
 	const moved = new Set(nodes);
 	const parents = new Set(nodes.map((node) => node.parentNode));
 	for (const parent of parents) {
@@ -1696,9 +1707,38 @@ function detach(nodes: Node[]) {
 	resetParent(nodes, null);
 }
 
-function resetParent(nodes: Node[], parent: HTMLElement) {
+/**
+ * @param {Node[]} nodes
+ * @param {HTMLElement | null} parent
+ */
+function resetParent(nodes, parent) {
 	return nodes.map((node) => {
 		node.parentNode = parent;
 		return node;
 	});
+}
+
+/**
+ * Depth-first search that visits every node, comments and text included
+ * @param {(node: Node) => boolean} test
+ * @param {Node[]} nodes
+ * @returns {Node | null}
+ */
+function findOne(test, nodes) {
+	for (const node of nodes) {
+		if (test(node)) return node;
+		if (node.childNodes?.length) {
+			const found = findOne(test, node.childNodes);
+			if (found) return found;
+		}
+	}
+	return null;
+}
+
+/**
+ * @template T
+ * @param {T[]} stack
+ */
+function arr_back(stack) {
+	return stack[stack.length - 1];
 }
